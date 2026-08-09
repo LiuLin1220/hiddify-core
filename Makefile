@@ -11,6 +11,8 @@ ifeq ($(OS),Windows_NT)
 Not available for Windows! use bash in WSL
 endif
 CRONET_GO_VERSION := $(shell cat hiddify-sing-box/.github/CRONET_GO_VERSION)
+CRONET_WINDOWS_AMD64_URL := https://raw.githubusercontent.com/sagernet/cronet-go/b3eec8134aec1387d850e0671dd8531e2e6140b0/lib/windows_amd64/libcronet.dll
+CRONET_WINDOWS_AMD64_SHA256 := c7434cfa93c3041321dd19111c4de6c52b8a9531a65661ba45425d3c51ec69e2
 TAGS=with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_grpc,with_awg,tfogo_checklinkname0,with_naive_outbound,with_conntrack
 IOS_ADD_TAGS=with_dhcp,with_low_memory,with_purego
 MACOS_ADD_TAGS=with_dhcp
@@ -67,7 +69,8 @@ webui:
 .PHONY: build
 windows-amd64: prepare
 	rm -rf $(BINDIR)/*
-	go run -v "github.com/sagernet/cronet-go/cmd/build-naive@$(CRONET_GO_VERSION)" extract-lib --target windows/amd64 -o $(BINDIR)/
+	curl --fail --show-error --location --retry 3 --retry-all-errors --output $(BINDIR)/libcronet.dll "$(CRONET_WINDOWS_AMD64_URL)" || exit 1
+	echo "$(CRONET_WINDOWS_AMD64_SHA256)  $(BINDIR)/libcronet.dll" | sha256sum --check - || exit 1
 	env GOOS=windows GOARCH=amd64 CC=x86_64-w64-mingw32-gcc  $(GOBUILDLIB) -tags $(TAGS),$(WINDOWS_ADD_TAGS)   -o $(BINDIR)/$(LIBNAME).dll ./platform/desktop
 	echo "core built, now building cli" 
 	ls -R $(BINDIR)/
@@ -77,8 +80,8 @@ windows-amd64: prepare
 	$$(go env GOPATH)/bin/rsrc -ico ./assets/hiddify-cli.ico -o ./cmd/bydll/cli.syso ||echo "rsrc error in syso"
 	env GOOS=windows GOARCH=amd64 CC=x86_64-w64-mingw32-gcc CGO_LDFLAGS="$(LIBNAME).dll" $(GOBUILDSRV) -o $(BINDIR)/$(CLINAME).exe ./cmd/bydll
 	rm ./*.dll
-	if [ ! -f $(BINDIR)/$(LIBNAME).dll -o ! -f $(BINDIR)/$(CLINAME).exe ]; then \
-		echo "Error: $(LIBNAME).dll or $(CLINAME).exe not built"; \
+	if [ ! -f $(BINDIR)/libcronet.dll -o ! -f $(BINDIR)/$(LIBNAME).dll -o ! -f $(BINDIR)/$(CLINAME).exe ]; then \
+		echo "Error: libcronet.dll, $(LIBNAME).dll, or $(CLINAME).exe not built"; \
 		exit 1; \
 	fi
 
@@ -187,5 +190,4 @@ clean:
 release: # Create a new tag for release.	
 	@bash -c '.github/change_version.sh'
 	
-
 
