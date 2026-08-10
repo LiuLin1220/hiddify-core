@@ -94,7 +94,9 @@ func TestBuildConfigWarpRoutesProxyUserRuleThroughGeneratedWarp(t *testing.T) {
 		t.Fatalf("generated endpoints lack %q: %#v", WARPConfigTag, built.Endpoints)
 	}
 	userRouteIndex := routeRuleIndex(built.Route.Rules, func(rule option.DefaultRule) bool {
-		return reflect.DeepEqual([]string(rule.Domain), []string{"warp-user.example"}) && rule.RouteOptions.Outbound == WARPConfigTag
+		return reflect.DeepEqual([]string(rule.Domain), []string{"warp-user.example"}) &&
+			rule.Action == C.RuleActionTypeRoute &&
+			rule.RouteOptions.Outbound == WARPConfigTag
 	})
 	if userRouteIndex < 0 || built.Route.Final != WARPConfigTag || OutboundMainDetour != WARPConfigTag {
 		t.Fatalf("userRouteIndex=%d final=%q active=%q", userRouteIndex, built.Route.Final, OutboundMainDetour)
@@ -169,7 +171,7 @@ func TestSetRoutingOptionsRepresentativeTotalOrder(t *testing.T) {
 	globalFakeDNSIndex := len(options.DNS.Rules) - 2
 	globalRemoteDNSIndex := len(options.DNS.Rules) - 1
 	if !strictlyIncreasing(forceDirectDNSIndex, connectionTestDNSIndex, ntpDNSIndex, blockAdsDNSIndex, userFakeDNSIndex, userRemoteDNSIndex, regionDNSIndex, globalFakeDNSIndex, globalRemoteDNSIndex) {
-		t.Fatalf("DNS order self=%d force=%d ntp=%d ads=%d user-fake=%d user-remote=%d region=%d global-fake=%d global-remote=%d", forceDirectDNSIndex, connectionTestDNSIndex, ntpDNSIndex, blockAdsDNSIndex, userFakeDNSIndex, userRemoteDNSIndex, regionDNSIndex, globalFakeDNSIndex, globalRemoteDNSIndex)
+		t.Fatalf("DNS order force-direct=%d connection-test=%d ntp=%d ads=%d user-fake=%d user-remote=%d region=%d global-fake=%d global-remote=%d", forceDirectDNSIndex, connectionTestDNSIndex, ntpDNSIndex, blockAdsDNSIndex, userFakeDNSIndex, userRemoteDNSIndex, regionDNSIndex, globalFakeDNSIndex, globalRemoteDNSIndex)
 	}
 	wantAddressTypes := []option.DNSQueryType{option.DNSQueryType(mDNS.TypeA), option.DNSQueryType(mDNS.TypeAAAA)}
 	globalFake := options.DNS.Rules[globalFakeDNSIndex].DefaultOptions
