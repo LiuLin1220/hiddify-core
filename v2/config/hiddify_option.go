@@ -62,6 +62,21 @@ var canonicalRouteRuleFields = map[string]struct{}{
 	"domain_regex":      {},
 }
 
+var canonicalRouteRuleRepeatedStringFields = []string{
+	"rule_set",
+	"package_name",
+	"process_name",
+	"process_path",
+	"port_range",
+	"source_port_range",
+	"ip_cidr",
+	"source_ip_cidr",
+	"domain",
+	"domain_suffix",
+	"domain_keyword",
+	"domain_regex",
+}
+
 // UnmarshalJSON keeps the generated-Go top-level rules shape for existing
 // callers and separately decodes the canonical RouteRule ProtoJSON emitted by
 // hiddify-app. The two representations are intentionally mutually exclusive.
@@ -180,6 +195,9 @@ func validateCanonicalRouteRuleJSON(index int, data json.RawMessage) (string, er
 	if err := validateCanonicalEnumField(fields, "network", Network_value); err != nil {
 		return context, fmt.Errorf("decode %s: %w", context, err)
 	}
+	if err := validateCanonicalRepeatedStringFields(fields); err != nil {
+		return context, fmt.Errorf("decode %s: %w", context, err)
+	}
 	if err := validateCanonicalProtocolField(fields); err != nil {
 		return context, fmt.Errorf("decode %s: %w", context, err)
 	}
@@ -214,20 +232,45 @@ func validateCanonicalEnumField(fields map[string]json.RawMessage, field string,
 	return nil
 }
 
+func validateCanonicalRepeatedStringFields(fields map[string]json.RawMessage) error {
+	for _, field := range canonicalRouteRuleRepeatedStringFields {
+		if _, _, err := decodeCanonicalStringListField(fields, field); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func decodeCanonicalStringListField(fields map[string]json.RawMessage, field string) ([]string, bool, error) {
+	raw, exists := fields[field]
+	if !exists {
+		return nil, false, nil
+	}
+	var encodedValues []json.RawMessage
+	if err := json.Unmarshal(raw, &encodedValues); err != nil || encodedValues == nil {
+		return nil, true, fmt.Errorf("%s must be an array of strings", field)
+	}
+	values := make([]string, len(encodedValues))
+	for index, rawValue := range encodedValues {
+		if bytes.Equal(bytes.TrimSpace(rawValue), []byte("null")) {
+			return nil, true, fmt.Errorf("%s[%d] must be a non-null string", field, index)
+		}
+		if err := json.Unmarshal(rawValue, &values[index]); err != nil {
+			return nil, true, fmt.Errorf("%s[%d] must be a string", field, index)
+		}
+	}
+	return values, true, nil
+}
+
 func validateCanonicalProtocolField(fields map[string]json.RawMessage) error {
-	raw, exists := fields["protocol"]
+	values, exists, err := decodeCanonicalStringListField(fields, "protocol")
+	if err != nil {
+		return err
+	}
 	if !exists {
 		return nil
 	}
-	var values []json.RawMessage
-	if err := json.Unmarshal(raw, &values); err != nil || values == nil {
-		return fmt.Errorf("protocol must be an array of enum strings")
-	}
-	for index, rawValue := range values {
-		var value string
-		if err := json.Unmarshal(rawValue, &value); err != nil {
-			return fmt.Errorf("protocol[%d] must be an enum string", index)
-		}
+	for index, value := range values {
 		if _, known := Protocol_value[value]; !known {
 			return fmt.Errorf("protocol[%d] has unknown enum value %q", index, value)
 		}

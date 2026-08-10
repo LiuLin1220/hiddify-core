@@ -182,3 +182,96 @@ func TestHiddifyOptionsRouteRuleWireErrorsIncludeRuleName(t *testing.T) {
 		})
 	}
 }
+
+func TestHiddifyOptionsRepeatedStringElementErrorsIncludeIndexAndPreserveReceiver(t *testing.T) {
+	fields := []string{
+		"rule_set",
+		"package_name",
+		"process_name",
+		"process_path",
+		"port_range",
+		"source_port_range",
+		"ip_cidr",
+		"source_ip_cidr",
+		"domain",
+		"domain_suffix",
+		"domain_keyword",
+		"domain_regex",
+	}
+	invalidElements := map[string]string{
+		"null":   "null",
+		"number": "42",
+	}
+
+	for _, field := range fields {
+		for name, invalidElement := range invalidElements {
+			t.Run(field+"/"+name, func(t *testing.T) {
+				options := DefaultHiddifyOptions()
+				options.Region = "unchanged"
+				options.Rules = []Rule{{Enabled: true, Name: "unchanged", Domains: []string{"unchanged.example"}}}
+				beforeRule := &options.Rules[0]
+				payload := fmt.Sprintf(`{"region":"changed","route-rule":{"rules":[{"name":"named-rule","%s":["valid",%s]}]}}`, field, invalidElement)
+
+				err := json.Unmarshal([]byte(payload), options)
+				if err == nil {
+					t.Fatalf("expected %s to fail", payload)
+				}
+				for _, expected := range []string{"route-rule.rules[0]", "named-rule", field + "[1]"} {
+					if !strings.Contains(err.Error(), expected) {
+						t.Fatalf("error %q lacks %q", err, expected)
+					}
+				}
+				if options.Region != "unchanged" || len(options.Rules) != 1 || &options.Rules[0] != beforeRule || options.Rules[0].Name != "unchanged" {
+					t.Fatalf("receiver changed after error: %#v", options)
+				}
+			})
+		}
+	}
+}
+
+func TestHiddifyOptionsProtocolElementErrorsIncludeIndexAndPreserveReceiver(t *testing.T) {
+	tests := map[string]string{
+		"null":         "null",
+		"number":       "42",
+		"unknown enum": `"smtp"`,
+	}
+	for name, invalidElement := range tests {
+		t.Run(name, func(t *testing.T) {
+			options := DefaultHiddifyOptions()
+			options.Region = "unchanged"
+			options.Rules = []Rule{{Enabled: true, Name: "unchanged", Domains: []string{"unchanged.example"}}}
+			beforeRule := &options.Rules[0]
+			payload := fmt.Sprintf(`{"region":"changed","route-rule":{"rules":[{"name":"named-rule","protocol":["tls",%s]}]}}`, invalidElement)
+
+			err := json.Unmarshal([]byte(payload), options)
+			if err == nil {
+				t.Fatalf("expected %s to fail", payload)
+			}
+			for _, expected := range []string{"route-rule.rules[0]", "named-rule", "protocol[1]"} {
+				if !strings.Contains(err.Error(), expected) {
+					t.Fatalf("error %q lacks %q", err, expected)
+				}
+			}
+			if options.Region != "unchanged" || len(options.Rules) != 1 || &options.Rules[0] != beforeRule || options.Rules[0].Name != "unchanged" {
+				t.Fatalf("receiver changed after error: %#v", options)
+			}
+		})
+	}
+}
+
+func TestHiddifyOptionsRepeatedFieldsMustBeArrays(t *testing.T) {
+	for _, field := range append(append([]string{}, canonicalRouteRuleRepeatedStringFields...), "protocol") {
+		t.Run(field, func(t *testing.T) {
+			payload := fmt.Sprintf(`{"route-rule":{"rules":[{"name":"named-rule","%s":"not-an-array"}]}}`, field)
+			err := json.Unmarshal([]byte(payload), DefaultHiddifyOptions())
+			if err == nil {
+				t.Fatalf("expected %s to fail", payload)
+			}
+			for _, expected := range []string{"route-rule.rules[0]", "named-rule", field, "array"} {
+				if !strings.Contains(err.Error(), expected) {
+					t.Fatalf("error %q lacks %q", err, expected)
+				}
+			}
+		})
+	}
+}
