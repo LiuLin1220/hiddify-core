@@ -75,7 +75,13 @@ func (o *HiddifyOptions) UnmarshalJSON(data []byte) error {
 	}
 
 	routeRuleJSON, hasRouteRule := fields["route-rule"]
-	_, hasGeneratedRules := fields["rules"]
+	hasGeneratedRules := false
+	for field := range fields {
+		if strings.EqualFold(field, "rules") {
+			hasGeneratedRules = true
+			break
+		}
+	}
 	if hasRouteRule && hasGeneratedRules {
 		return fmt.Errorf("decode hiddify options: route-rule conflicts with rules")
 	}
@@ -132,47 +138,65 @@ func decodeCanonicalRouteRule(data json.RawMessage) ([]Rule, error) {
 	if err := json.Unmarshal(rulesJSON, &encodedRules); err != nil {
 		return nil, fmt.Errorf("decode route-rule.rules: expected an array: %w", err)
 	}
+	contexts := make([]string, len(encodedRules))
 	for index, encodedRule := range encodedRules {
-		if err := validateCanonicalRouteRuleJSON(index, encodedRule); err != nil {
+		context, err := validateCanonicalRouteRuleJSON(index, encodedRule)
+		if err != nil {
 			return nil, err
 		}
+		contexts[index] = context
 	}
 
 	rules := make([]Rule, len(encodedRules))
 	for index, encodedRule := range encodedRules {
 		if err := (protojson.UnmarshalOptions{DiscardUnknown: false}).Unmarshal(encodedRule, &rules[index]); err != nil {
-			return nil, fmt.Errorf("decode route-rule.rules[%d]: %w", index, err)
+			return nil, fmt.Errorf("decode %s: %w", contexts[index], err)
 		}
 	}
 	return rules, nil
 }
 
-func validateCanonicalRouteRuleJSON(index int, data json.RawMessage) error {
+func validateCanonicalRouteRuleJSON(index int, data json.RawMessage) (string, error) {
+	baseContext := fmt.Sprintf("route-rule.rules[%d]", index)
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
-		return fmt.Errorf("decode route-rule.rules[%d]: expected an object", index)
+		return baseContext, fmt.Errorf("decode %s: expected an object", baseContext)
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
-		return fmt.Errorf("decode route-rule.rules[%d]: expected an object", index)
+		return baseContext, fmt.Errorf("decode %s: expected an object", baseContext)
 	}
+	context := canonicalRouteRuleContext(index, fields)
 	for field, value := range fields {
 		if _, allowed := canonicalRouteRuleFields[field]; !allowed {
-			return fmt.Errorf("decode route-rule.rules[%d]: unknown or non-canonical field %q", index, field)
+			return context, fmt.Errorf("decode %s: unknown or non-canonical field %q", context, field)
 		}
 		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-			return fmt.Errorf("decode route-rule.rules[%d].%s: null is not canonical ProtoJSON", index, field)
+			return context, fmt.Errorf("decode %s: field %q must not be null", context, field)
 		}
 	}
 	if err := validateCanonicalEnumField(fields, "outbound", Outbound_value); err != nil {
-		return fmt.Errorf("decode route-rule.rules[%d]: %w", index, err)
+		return context, fmt.Errorf("decode %s: %w", context, err)
 	}
 	if err := validateCanonicalEnumField(fields, "network", Network_value); err != nil {
-		return fmt.Errorf("decode route-rule.rules[%d]: %w", index, err)
+		return context, fmt.Errorf("decode %s: %w", context, err)
 	}
 	if err := validateCanonicalProtocolField(fields); err != nil {
-		return fmt.Errorf("decode route-rule.rules[%d]: %w", index, err)
+		return context, fmt.Errorf("decode %s: %w", context, err)
 	}
-	return nil
+	return context, nil
+}
+
+func canonicalRouteRuleContext(index int, fields map[string]json.RawMessage) string {
+	context := fmt.Sprintf("route-rule.rules[%d]", index)
+	rawName, exists := fields["name"]
+	if !exists {
+		return context
+	}
+	var name string
+	if err := json.Unmarshal(rawName, &name); err == nil && name != "" {
+		return fmt.Sprintf("%s (%q)", context, name)
+	}
+	return context
 }
 
 func validateCanonicalEnumField(fields map[string]json.RawMessage, field string, values map[string]int32) error {

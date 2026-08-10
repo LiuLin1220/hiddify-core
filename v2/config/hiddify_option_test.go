@@ -66,25 +66,34 @@ func TestHiddifyOptionsDecodesAppRouteRuleProtoJSONGolden(t *testing.T) {
 }
 
 func TestHiddifyOptionsKeepsGeneratedGoRulesShape(t *testing.T) {
-	var options HiddifyOptions
-	payload := `{"rules":[{"list_order":4,"enabled":true,"outbound":1,"network":0,"protocols":[0],"domains":["generated.example"]}]}`
-	if err := json.Unmarshal([]byte(payload), &options); err != nil {
-		t.Fatalf("decode generated-Go rules: %v", err)
-	}
-	if len(options.Rules) != 1 {
-		t.Fatalf("decoded %d rules, want 1", len(options.Rules))
-	}
-	rule := &options.Rules[0]
-	if rule.ListOrder != 4 || !rule.Enabled || rule.Outbound != Outbound_direct || rule.Network != Network_all || !reflect.DeepEqual(rule.Protocols, []Protocol{Protocol_tls}) || !reflect.DeepEqual(rule.Domains, []string{"generated.example"}) {
-		t.Fatalf("generated-Go rule = %#v", rule)
+	for _, field := range []string{"rules", "Rules", "RULES", "rUlEs"} {
+		t.Run(field, func(t *testing.T) {
+			var options HiddifyOptions
+			payload := fmt.Sprintf(`{"%s":[{"list_order":4,"enabled":true,"outbound":1,"network":0,"protocols":[0],"domains":["generated.example"]}]}`, field)
+			if err := json.Unmarshal([]byte(payload), &options); err != nil {
+				t.Fatalf("decode generated-Go rules: %v", err)
+			}
+			if len(options.Rules) != 1 {
+				t.Fatalf("decoded %d rules, want 1", len(options.Rules))
+			}
+			rule := &options.Rules[0]
+			if rule.ListOrder != 4 || !rule.Enabled || rule.Outbound != Outbound_direct || rule.Network != Network_all || !reflect.DeepEqual(rule.Protocols, []Protocol{Protocol_tls}) || !reflect.DeepEqual(rule.Domains, []string{"generated.example"}) {
+				t.Fatalf("generated-Go rule = %#v", rule)
+			}
+		})
 	}
 }
 
 func TestHiddifyOptionsRejectsConflictingRuleRepresentations(t *testing.T) {
-	options := DefaultHiddifyOptions()
-	err := json.Unmarshal([]byte(`{"rules":[],"route-rule":{}}`), options)
-	if err == nil || !strings.Contains(err.Error(), "conflicts") {
-		t.Fatalf("conflict error = %v", err)
+	for _, field := range []string{"rules", "Rules", "RULES", "rUlEs"} {
+		t.Run(field, func(t *testing.T) {
+			options := DefaultHiddifyOptions()
+			payload := fmt.Sprintf(`{"%s":[],"route-rule":{}}`, field)
+			err := json.Unmarshal([]byte(payload), options)
+			if err == nil || !strings.Contains(err.Error(), "conflicts") {
+				t.Fatalf("conflict error = %v", err)
+			}
+		})
 	}
 }
 
@@ -144,6 +153,31 @@ func TestHiddifyOptionsRejectsNonCanonicalRouteRuleJSON(t *testing.T) {
 			}
 			if original.Region != beforeRegion || len(original.Rules) != 1 || &original.Rules[0] != beforeRule || original.Rules[0].Name != "unchanged" {
 				t.Fatalf("receiver changed after error: %#v", original)
+			}
+		})
+	}
+}
+
+func TestHiddifyOptionsRouteRuleWireErrorsIncludeRuleName(t *testing.T) {
+	tests := map[string]string{
+		"unknown field":      `{"name":"named-rule","mystery":true}`,
+		"null field":         `{"name":"named-rule","domain":null}`,
+		"numeric enum":       `{"name":"named-rule","outbound":1}`,
+		"unknown enum":       `{"name":"named-rule","outbound":"tunnel"}`,
+		"repeated type":      `{"name":"named-rule","domain":"example.com"}`,
+		"enum repeated type": `{"name":"named-rule","protocol":"tls"}`,
+	}
+	for name, ruleJSON := range tests {
+		t.Run(name, func(t *testing.T) {
+			payload := fmt.Sprintf(`{"route-rule":{"rules":[%s]}}`, ruleJSON)
+			err := json.Unmarshal([]byte(payload), DefaultHiddifyOptions())
+			if err == nil {
+				t.Fatalf("expected %s to fail", payload)
+			}
+			for _, expected := range []string{"route-rule.rules[0]", "named-rule"} {
+				if !strings.Contains(err.Error(), expected) {
+					t.Fatalf("error %q lacks %q", err, expected)
+				}
 			}
 		})
 	}

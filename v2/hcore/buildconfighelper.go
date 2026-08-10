@@ -109,7 +109,7 @@ func ChangeHiddifySettings(in *ChangeHiddifySettingsRequest, insert bool) (*Core
 			return nil, err
 		}
 	}
-	if err := config.ValidateHiddifyOptions(candidate); err != nil {
+	if err := config.ValidateHiddifyRouteRules(candidate); err != nil {
 		return nil, err
 	}
 	if insert {

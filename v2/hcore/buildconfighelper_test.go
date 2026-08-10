@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/hiddify/hiddify-core/v2/config"
+	"github.com/hiddify/hiddify-core/v2/db"
+	"github.com/hiddify/hiddify-core/v2/hcommon"
 )
 
 func TestChangeHiddifySettingsRejectsInvalidRulesWithoutReplacingRuntimeState(t *testing.T) {
@@ -85,6 +87,57 @@ func TestChangeHiddifySettingsValidatesBeforePersistence(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(temporaryWorkingDirectory, "data")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("settings database was touched before validation: %v", err)
+	}
+}
+
+func TestChangeHiddifySettingsValidationFailureKeepsPersistedSettings(t *testing.T) {
+	previousOptions := static.HiddifyOptions
+	previousLogLevel := static.logLevel
+	previousDebug := static.debug
+	t.Cleanup(func() {
+		static.HiddifyOptions = previousOptions
+		static.logLevel = previousLogLevel
+		static.debug = previousDebug
+	})
+
+	originalWorkingDirectory, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(originalWorkingDirectory); err != nil {
+			t.Errorf("restore working directory: %v", err)
+		}
+	})
+
+	settings := db.GetTable[hcommon.AppSettings]()
+	const persistedValue = `{"region":"other"}`
+	if err := settings.UpdateInsert(&hcommon.AppSettings{
+		Id:    "HiddifySettingsJson",
+		Value: persistedValue,
+	}); err != nil {
+		t.Fatalf("seed persisted settings: %v", err)
+	}
+
+	current := config.DefaultHiddifyOptions()
+	current.Region = "kept"
+	static.HiddifyOptions = current
+	badPayload := `{"route-rule":{"rules":[{"enabled":true,"name":"catch-all"}]}}`
+	if _, err := ChangeHiddifySettings(&ChangeHiddifySettingsRequest{HiddifySettingsJson: badPayload}, true); err == nil {
+		t.Fatal("expected invalid catch-all rule to fail")
+	}
+	if static.HiddifyOptions != current {
+		t.Fatal("runtime options were replaced after validation failure")
+	}
+	persisted, err := settings.Get("HiddifySettingsJson")
+	if err != nil {
+		t.Fatalf("read persisted settings: %v", err)
+	}
+	if persisted.Value != persistedValue {
+		t.Fatalf("persisted settings = %#v, want %q", persisted.Value, persistedValue)
 	}
 }
 

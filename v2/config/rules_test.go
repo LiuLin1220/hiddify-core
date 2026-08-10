@@ -28,7 +28,7 @@ func TestBuildUserRulesFromAppValidProtoJSONGolden(t *testing.T) {
 	if err := json.Unmarshal([]byte(fmt.Sprintf(`{"route-rule":%s}`, fixture)), options); err != nil {
 		t.Fatalf("decode valid App golden: %v", err)
 	}
-	if err := ValidateHiddifyOptions(options); err != nil {
+	if err := ValidateHiddifyRouteRules(options); err != nil {
 		t.Fatalf("validate valid App golden: %v", err)
 	}
 	routeRules, dnsRules, err := buildUserRules(options.Rules, options, "dynamic-main")
@@ -54,7 +54,7 @@ func TestExhaustiveAppProtoJSONGoldenFailsAtSemanticBoundary(t *testing.T) {
 	if err := json.Unmarshal([]byte(fmt.Sprintf(`{"route-rule":%s}`, fixture)), options); err != nil {
 		t.Fatalf("wire decoder rejected exhaustive App golden: %v", err)
 	}
-	err = ValidateHiddifyOptions(options)
+	err = ValidateHiddifyRouteRules(options)
 	if err == nil || !strings.Contains(err.Error(), "rule_set") {
 		t.Fatalf("semantic validation error = %v, want unsupported rule_set", err)
 	}
@@ -201,7 +201,7 @@ func TestBuildUserRulesMapsValidatedNonDomainFields(t *testing.T) {
 	}
 }
 
-func TestValidateHiddifyOptionsRejectsUnsupportedOrInvalidEnabledRules(t *testing.T) {
+func TestValidateHiddifyRouteRulesRejectsUnsupportedOrInvalidEnabledRules(t *testing.T) {
 	tests := map[string]func(*Rule){
 		"catch-all": func(rule *Rule) {
 			rule.Enabled = true
@@ -271,17 +271,17 @@ func TestValidateHiddifyOptionsRejectsUnsupportedOrInvalidEnabledRules(t *testin
 			options := DefaultHiddifyOptions()
 			options.Rules = make([]Rule, 1)
 			configure(&options.Rules[0])
-			if err := ValidateHiddifyOptions(options); err == nil {
+			if err := ValidateHiddifyRouteRules(options); err == nil {
 				t.Fatalf("expected %#v to fail", &options.Rules[0])
 			}
 		})
 	}
 }
 
-func TestValidateHiddifyOptionsIgnoresDisabledInvalidRule(t *testing.T) {
+func TestValidateHiddifyRouteRulesIgnoresDisabledInvalidRule(t *testing.T) {
 	options := DefaultHiddifyOptions()
 	options.Rules = []Rule{{Enabled: false, RuleSets: []string{"unsupported"}, DomainRegexes: []string{"["}}}
-	if err := ValidateHiddifyOptions(options); err != nil {
+	if err := ValidateHiddifyRouteRules(options); err != nil {
 		t.Fatalf("disabled rule failed validation: %v", err)
 	}
 }
@@ -360,7 +360,7 @@ func dnsRuleIndex(rules []option.DNSRule, match func(option.DefaultDNSRule) bool
 func TestValidationErrorsIncludeRuleContext(t *testing.T) {
 	options := DefaultHiddifyOptions()
 	options.Rules = []Rule{{ListOrder: 9, Enabled: true, Name: "broken", DomainRegexes: []string{"["}}}
-	err := ValidateHiddifyOptions(options)
+	err := ValidateHiddifyRouteRules(options)
 	if err == nil || !strings.Contains(err.Error(), `route rule "broken" (list_order=9)`) {
 		t.Fatalf("error = %v", err)
 	}

@@ -38,9 +38,9 @@ func validateRuleEnums(rule *Rule) error {
 	return nil
 }
 
-// ValidateHiddifyOptions validates the enabled app rules without depending on
+// ValidateHiddifyRouteRules validates the enabled app rules without depending on
 // an input profile or mutating the supplied options.
-func ValidateHiddifyOptions(options *HiddifyOptions) error {
+func ValidateHiddifyRouteRules(options *HiddifyOptions) error {
 	if options == nil {
 		return fmt.Errorf("hiddify options must not be nil")
 	}
