@@ -12,6 +12,7 @@ import (
 
 	mDNS "github.com/miekg/dns"
 	C "github.com/sagernet/sing-box/constant"
+	sdns "github.com/sagernet/sing-box/dns"
 	"github.com/sagernet/sing-box/option"
 )
 
@@ -57,6 +58,18 @@ func TestExhaustiveAppProtoJSONGoldenFailsAtSemanticBoundary(t *testing.T) {
 	err = ValidateHiddifyRouteRules(options)
 	if err == nil || !strings.Contains(err.Error(), "rule_set") {
 		t.Fatalf("semantic validation error = %v, want unsupported rule_set", err)
+	}
+}
+
+func TestBuildUserRulesWithoutRulesAddsNothing(t *testing.T) {
+	for _, rules := range [][]Rule{nil, {}} {
+		routeRules, dnsRules, err := buildUserRules(rules, DefaultHiddifyOptions(), "dynamic-main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(routeRules) != 0 || len(dnsRules) != 0 {
+			t.Fatalf("route=%d dns=%d, want zero additions", len(routeRules), len(dnsRules))
+		}
 	}
 }
 
@@ -164,7 +177,8 @@ func TestBuildUserRulesMapsAllOutbounds(t *testing.T) {
 	if dnsRules[0].RouteOptions.Server != DNSRemoteTag || dnsRules[1].RouteOptions.Server != DNSDirectTag || dnsRules[2].RouteOptions.Server != DNSDirectTag {
 		t.Fatalf("DNS actions = %#v / %#v / %#v", dnsRules[0].DNSRuleAction, dnsRules[1].DNSRuleAction, dnsRules[2].DNSRuleAction)
 	}
-	if dnsRules[3].Action != C.RuleActionTypePredefined || dnsRules[3].PredefinedOptions.Rcode == nil {
+	wantRCode := option.DNSRCode(sdns.RcodeRefused)
+	if dnsRules[3].Action != C.RuleActionTypePredefined || dnsRules[3].PredefinedOptions.Rcode == nil || *dnsRules[3].PredefinedOptions.Rcode != wantRCode {
 		t.Fatalf("block DNS action = %#v", dnsRules[3].DNSRuleAction)
 	}
 }
@@ -178,7 +192,7 @@ func TestBuildUserRulesMapsValidatedNonDomainFields(t *testing.T) {
 		ProcessPaths:     []string{"/usr/bin/example"},
 		Network:          Network_udp,
 		PortRanges:       []string{"53", "1000:2000"},
-		SourcePortRanges: []string{"53000:53999"},
+		SourcePortRanges: []string{"5353", "53000:53999"},
 		Protocols:        []Protocol{Protocol_dns, Protocol_quic},
 		IpCidrs:          []string{"203.0.113.10", "2001:db8::/32"},
 		SourceIpCidrs:    []string{"192.0.2.0/24"},
@@ -191,13 +205,64 @@ func TestBuildUserRulesMapsValidatedNonDomainFields(t *testing.T) {
 		t.Fatalf("route=%d dns=%d, want route=1 dns=0", len(routeRules), len(dnsRules))
 	}
 	raw := routeRules[0].DefaultOptions.RawDefaultRule
-	if !reflect.DeepEqual([]uint16(raw.Port), []uint16{53}) ||
+	if !reflect.DeepEqual([]string(raw.PackageName), rules[0].PackageNames) ||
+		!reflect.DeepEqual([]string(raw.ProcessName), rules[0].ProcessNames) ||
+		!reflect.DeepEqual([]string(raw.ProcessPath), rules[0].ProcessPaths) ||
+		!reflect.DeepEqual([]uint16(raw.Port), []uint16{53}) ||
 		!reflect.DeepEqual([]string(raw.PortRange), []string{"1000:2000"}) ||
+		!reflect.DeepEqual([]uint16(raw.SourcePort), []uint16{5353}) ||
 		!reflect.DeepEqual([]string(raw.SourcePortRange), []string{"53000:53999"}) ||
 		!reflect.DeepEqual([]string(raw.Network), []string{"udp"}) ||
 		!reflect.DeepEqual([]string(raw.Protocol), []string{C.ProtocolDNS, C.ProtocolQUIC}) ||
-		!reflect.DeepEqual([]string(raw.IPCIDR), rules[0].IpCidrs) {
+		!reflect.DeepEqual([]string(raw.IPCIDR), rules[0].IpCidrs) ||
+		!reflect.DeepEqual([]string(raw.SourceIPCIDR), rules[0].SourceIpCidrs) {
 		t.Fatalf("raw non-domain rule = %#v", raw)
+	}
+}
+
+func TestBuildUserRulesMapsTCPAndRemainingProtocols(t *testing.T) {
+	rules := []Rule{{
+		Enabled:   true,
+		Outbound:  Outbound_direct,
+		Network:   Network_tcp,
+		Protocols: []Protocol{Protocol_tls, Protocol_http, Protocol_stun, Protocol_bittorrent},
+	}}
+	routeRules, dnsRules, err := buildUserRules(rules, DefaultHiddifyOptions(), "dynamic-main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(routeRules) != 1 || len(dnsRules) != 0 {
+		t.Fatalf("route=%d dns=%d, want route=1 dns=0", len(routeRules), len(dnsRules))
+	}
+	raw := routeRules[0].DefaultOptions.RawDefaultRule
+	if !reflect.DeepEqual([]string(raw.Network), []string{"tcp"}) ||
+		!reflect.DeepEqual([]string(raw.Protocol), []string{C.ProtocolTLS, C.ProtocolHTTP, C.ProtocolSTUN, C.ProtocolBitTorrent}) {
+		t.Fatalf("raw TCP/protocol rule = %#v", raw)
+	}
+}
+
+func TestBuildUserRulesMapsDomainKeywordAndRegexToDNSAndRoute(t *testing.T) {
+	rules := []Rule{{
+		Enabled:        true,
+		Outbound:       Outbound_proxy,
+		DomainKeywords: []string{"oauth"},
+		DomainRegexes:  []string{`^accounts[0-9]+\.example\.com$`},
+	}}
+	routeRules, dnsRules, err := buildUserRules(rules, DefaultHiddifyOptions(), "dynamic-main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(routeRules) != 1 || len(dnsRules) != 1 {
+		t.Fatalf("route=%d dns=%d, want one each", len(routeRules), len(dnsRules))
+	}
+	route := routeRules[0].DefaultOptions
+	dnsRule := dnsRules[0]
+	if !reflect.DeepEqual([]string(route.DomainKeyword), rules[0].DomainKeywords) ||
+		!reflect.DeepEqual([]string(route.DomainRegex), rules[0].DomainRegexes) ||
+		!reflect.DeepEqual([]string(dnsRule.DomainKeyword), rules[0].DomainKeywords) ||
+		!reflect.DeepEqual([]string(dnsRule.DomainRegex), rules[0].DomainRegexes) ||
+		route.RouteOptions.Outbound != "dynamic-main" || dnsRule.RouteOptions.Server != DNSRemoteTag {
+		t.Fatalf("route=%#v dns=%#v", route, dnsRule)
 	}
 }
 

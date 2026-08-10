@@ -84,6 +84,23 @@ func TestHiddifyOptionsKeepsGeneratedGoRulesShape(t *testing.T) {
 	}
 }
 
+func TestHiddifyOptionsWithoutRouteRuleKeepsExistingRulesOverlay(t *testing.T) {
+	options := DefaultHiddifyOptions()
+	options.Region = "other"
+	options.Rules = []Rule{{Enabled: true, Name: "existing", Domains: []string{"existing.example"}}}
+	beforeRule := &options.Rules[0]
+
+	if err := json.Unmarshal([]byte(`{"region":"cn"}`), options); err != nil {
+		t.Fatal(err)
+	}
+	if options.Region != "cn" {
+		t.Fatalf("region = %q, want cn", options.Region)
+	}
+	if len(options.Rules) != 1 || &options.Rules[0] != beforeRule || options.Rules[0].Name != "existing" || !reflect.DeepEqual(options.Rules[0].Domains, []string{"existing.example"}) {
+		t.Fatalf("existing rules overlay changed: %#v", options.Rules)
+	}
+}
+
 func TestHiddifyOptionsRejectsConflictingRuleRepresentations(t *testing.T) {
 	for _, field := range []string{"rules", "Rules", "RULES", "rUlEs"} {
 		t.Run(field, func(t *testing.T) {
