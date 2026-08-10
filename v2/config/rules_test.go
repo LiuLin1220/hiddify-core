@@ -170,7 +170,7 @@ func TestBuildUserRulesMapsAllOutbounds(t *testing.T) {
 }
 
 func TestBuildUserRulesMapsValidatedNonDomainFields(t *testing.T) {
-	rule := Rule{
+	rules := []Rule{{
 		Enabled:          true,
 		Outbound:         Outbound_direct,
 		PackageNames:     []string{"com.example.app"},
@@ -182,8 +182,8 @@ func TestBuildUserRulesMapsValidatedNonDomainFields(t *testing.T) {
 		Protocols:        []Protocol{Protocol_dns, Protocol_quic},
 		IpCidrs:          []string{"203.0.113.10", "2001:db8::/32"},
 		SourceIpCidrs:    []string{"192.0.2.0/24"},
-	}
-	routeRules, dnsRules, err := buildUserRules([]Rule{rule}, DefaultHiddifyOptions(), "dynamic-main")
+	}}
+	routeRules, dnsRules, err := buildUserRules(rules, DefaultHiddifyOptions(), "dynamic-main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,35 +196,83 @@ func TestBuildUserRulesMapsValidatedNonDomainFields(t *testing.T) {
 		!reflect.DeepEqual([]string(raw.SourcePortRange), []string{"53000:53999"}) ||
 		!reflect.DeepEqual([]string(raw.Network), []string{"udp"}) ||
 		!reflect.DeepEqual([]string(raw.Protocol), []string{C.ProtocolDNS, C.ProtocolQUIC}) ||
-		!reflect.DeepEqual([]string(raw.IPCIDR), rule.IpCidrs) {
+		!reflect.DeepEqual([]string(raw.IPCIDR), rules[0].IpCidrs) {
 		t.Fatalf("raw non-domain rule = %#v", raw)
 	}
 }
 
 func TestValidateHiddifyOptionsRejectsUnsupportedOrInvalidEnabledRules(t *testing.T) {
-	tests := map[string]Rule{
-		"catch-all":           {Enabled: true},
-		"rule set":            {Enabled: true, RuleSets: []string{"geosite-google"}},
-		"mixed matchers":      {Enabled: true, Domains: []string{"example.com"}, IpCidrs: []string{"203.0.113.0/24"}},
-		"invalid CIDR":        {Enabled: true, IpCidrs: []string{"203.0.113.999/24"}},
-		"invalid source CIDR": {Enabled: true, SourceIpCidrs: []string{"not-an-ip"}},
-		"invalid regex":       {Enabled: true, DomainRegexes: []string{"["}},
-		"zero port":           {Enabled: true, PortRanges: []string{"0"}},
-		"large port":          {Enabled: true, PortRanges: []string{"65536"}},
-		"open port range":     {Enabled: true, PortRanges: []string{"80:"}},
-		"reversed range":      {Enabled: true, PortRanges: []string{"100:80"}},
-		"extra colon":         {Enabled: true, PortRanges: []string{"1:2:3"}},
-		"port whitespace":     {Enabled: true, PortRanges: []string{" 443"}},
-		"unknown outbound":    {Enabled: true, Outbound: Outbound(99), Domains: []string{"example.com"}},
-		"unknown network":     {Enabled: true, Network: Network(99), PortRanges: []string{"443"}},
-		"unknown protocol":    {Enabled: true, Protocols: []Protocol{Protocol(99)}},
+	tests := map[string]func(*Rule){
+		"catch-all": func(rule *Rule) {
+			rule.Enabled = true
+		},
+		"rule set": func(rule *Rule) {
+			rule.Enabled = true
+			rule.RuleSets = []string{"geosite-google"}
+		},
+		"mixed matchers": func(rule *Rule) {
+			rule.Enabled = true
+			rule.Domains = []string{"example.com"}
+			rule.IpCidrs = []string{"203.0.113.0/24"}
+		},
+		"invalid CIDR": func(rule *Rule) {
+			rule.Enabled = true
+			rule.IpCidrs = []string{"203.0.113.999/24"}
+		},
+		"invalid source CIDR": func(rule *Rule) {
+			rule.Enabled = true
+			rule.SourceIpCidrs = []string{"not-an-ip"}
+		},
+		"invalid regex": func(rule *Rule) {
+			rule.Enabled = true
+			rule.DomainRegexes = []string{"["}
+		},
+		"zero port": func(rule *Rule) {
+			rule.Enabled = true
+			rule.PortRanges = []string{"0"}
+		},
+		"large port": func(rule *Rule) {
+			rule.Enabled = true
+			rule.PortRanges = []string{"65536"}
+		},
+		"open port range": func(rule *Rule) {
+			rule.Enabled = true
+			rule.PortRanges = []string{"80:"}
+		},
+		"reversed range": func(rule *Rule) {
+			rule.Enabled = true
+			rule.PortRanges = []string{"100:80"}
+		},
+		"extra colon": func(rule *Rule) {
+			rule.Enabled = true
+			rule.PortRanges = []string{"1:2:3"}
+		},
+		"port whitespace": func(rule *Rule) {
+			rule.Enabled = true
+			rule.PortRanges = []string{" 443"}
+		},
+		"unknown outbound": func(rule *Rule) {
+			rule.Enabled = true
+			rule.Outbound = Outbound(99)
+			rule.Domains = []string{"example.com"}
+		},
+		"unknown network": func(rule *Rule) {
+			rule.Enabled = true
+			rule.Network = Network(99)
+			rule.PortRanges = []string{"443"}
+		},
+		"unknown protocol": func(rule *Rule) {
+			rule.Enabled = true
+			rule.Protocols = []Protocol{Protocol(99)}
+		},
 	}
-	for name, rule := range tests {
+	for name, configure := range tests {
 		t.Run(name, func(t *testing.T) {
 			options := DefaultHiddifyOptions()
-			options.Rules = []Rule{rule}
+			options.Rules = make([]Rule, 1)
+			configure(&options.Rules[0])
 			if err := ValidateHiddifyOptions(options); err == nil {
-				t.Fatalf("expected %#v to fail", rule)
+				t.Fatalf("expected %#v to fail", &options.Rules[0])
 			}
 		})
 	}

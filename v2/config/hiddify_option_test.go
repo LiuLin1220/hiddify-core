@@ -33,7 +33,7 @@ func TestHiddifyOptionsDecodesAppRouteRuleProtoJSONGolden(t *testing.T) {
 		t.Fatalf("decoded %d rules, want 4", len(options.Rules))
 	}
 
-	complete := options.Rules[0]
+	complete := &options.Rules[0]
 	if complete.ListOrder != 7 || !complete.Enabled || complete.Name != "complete-rule" || complete.Outbound != Outbound_direct_with_fragment || complete.Network != Network_udp {
 		t.Fatalf("complete scalar fields = %#v", complete)
 	}
@@ -53,15 +53,15 @@ func TestHiddifyOptionsDecodesAppRouteRuleProtoJSONGolden(t *testing.T) {
 		t.Fatalf("complete repeated fields = %#v", complete)
 	}
 
-	explicitDefaults := options.Rules[1]
+	explicitDefaults := &options.Rules[1]
 	if explicitDefaults.ListOrder != 0 || explicitDefaults.Enabled || explicitDefaults.Name != "" || explicitDefaults.Outbound != Outbound_proxy || explicitDefaults.Network != Network_all || !reflect.DeepEqual(explicitDefaults.Protocols, []Protocol{Protocol_tls}) {
 		t.Fatalf("explicit defaults = %#v", explicitDefaults)
 	}
 	if options.Rules[2].Name != "omitted-defaults" || options.Rules[2].Outbound != Outbound_proxy || options.Rules[2].Network != Network_all {
-		t.Fatalf("omitted defaults rule = %#v", options.Rules[2])
+		t.Fatalf("omitted defaults rule = %#v", &options.Rules[2])
 	}
 	if options.Rules[3].Outbound != Outbound_proxy || options.Rules[3].Network != Network_all {
-		t.Fatalf("empty rule defaults = %#v", options.Rules[3])
+		t.Fatalf("empty rule defaults = %#v", &options.Rules[3])
 	}
 }
 
@@ -74,7 +74,7 @@ func TestHiddifyOptionsKeepsGeneratedGoRulesShape(t *testing.T) {
 	if len(options.Rules) != 1 {
 		t.Fatalf("decoded %d rules, want 1", len(options.Rules))
 	}
-	rule := options.Rules[0]
+	rule := &options.Rules[0]
 	if rule.ListOrder != 4 || !rule.Enabled || rule.Outbound != Outbound_direct || rule.Network != Network_all || !reflect.DeepEqual(rule.Protocols, []Protocol{Protocol_tls}) || !reflect.DeepEqual(rule.Domains, []string{"generated.example"}) {
 		t.Fatalf("generated-Go rule = %#v", rule)
 	}
@@ -134,7 +134,7 @@ func TestHiddifyOptionsRejectsNonCanonicalRouteRuleJSON(t *testing.T) {
 			original.Region = "unchanged"
 			original.Rules = []Rule{{Enabled: true, Name: "unchanged", Domains: []string{"unchanged.example"}}}
 			beforeRegion := original.Region
-			beforeRules := append([]Rule(nil), original.Rules...)
+			beforeRule := &original.Rules[0]
 			err := json.Unmarshal([]byte(payload), original)
 			if err == nil {
 				t.Fatalf("expected %s to fail", payload)
@@ -142,7 +142,7 @@ func TestHiddifyOptionsRejectsNonCanonicalRouteRuleJSON(t *testing.T) {
 			if !strings.Contains(err.Error(), "route-rule") {
 				t.Fatalf("error lacks route-rule context: %v", err)
 			}
-			if original.Region != beforeRegion || !reflect.DeepEqual(original.Rules, beforeRules) {
+			if original.Region != beforeRegion || len(original.Rules) != 1 || &original.Rules[0] != beforeRule || original.Rules[0].Name != "unchanged" {
 				t.Fatalf("receiver changed after error: %#v", original)
 			}
 		})
