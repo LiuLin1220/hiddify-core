@@ -86,56 +86,64 @@ func (s *CoreService) ChangeHiddifySettings(ctx context.Context, in *ChangeHiddi
 }
 
 func ChangeHiddifySettings(in *ChangeHiddifySettingsRequest, insert bool) (*CoreInfoResponse, error) {
-	static.HiddifyOptions = config.DefaultHiddifyOptions()
-	defer func() {
-		switch static.HiddifyOptions.LogLevel {
-		case "debug":
-			static.logLevel = LogLevel_DEBUG
-		case "info":
-			static.logLevel = LogLevel_INFO
-		case "warn":
-			static.logLevel = LogLevel_WARNING
-		case "error":
-			static.logLevel = LogLevel_ERROR
-		case "fatal":
-			static.logLevel = LogLevel_FATAL
-		case "trace":
-			static.logLevel = LogLevel_TRACE
-		default:
-			static.logLevel = LogLevel_INFO
-		}
-		static.debug = static.debug || static.logLevel <= LogLevel_DEBUG
-	}()
-
+	candidate := config.DefaultHiddifyOptions()
 	if in.HiddifySettingsJson == "" {
+		replaceHiddifyOptions(candidate)
 		return &CoreInfoResponse{}, nil
 	}
-	if insert {
-		settings := db.GetTable[hcommon.AppSettings]()
-		settings.UpdateInsert(&hcommon.AppSettings{
-			Id:    "HiddifySettingsJson",
-			Value: in.HiddifySettingsJson,
-		})
-	}
 
-	err := json.Unmarshal([]byte(in.HiddifySettingsJson), static.HiddifyOptions)
+	err := json.Unmarshal([]byte(in.HiddifySettingsJson), candidate)
 	if err != nil {
 		return nil, err
 	}
 
-	if static.HiddifyOptions.Warp.WireguardConfigStr != "" {
-		err := json.Unmarshal([]byte(static.HiddifyOptions.Warp.WireguardConfigStr), &static.HiddifyOptions.Warp.WireguardConfig)
+	if candidate.Warp.WireguardConfigStr != "" {
+		err := json.Unmarshal([]byte(candidate.Warp.WireguardConfigStr), &candidate.Warp.WireguardConfig)
 		if err != nil {
 			return nil, err
 		}
 	}
-	if static.HiddifyOptions.Warp2.WireguardConfigStr != "" {
-		err := json.Unmarshal([]byte(static.HiddifyOptions.Warp2.WireguardConfigStr), &static.HiddifyOptions.Warp2.WireguardConfig)
+	if candidate.Warp2.WireguardConfigStr != "" {
+		err := json.Unmarshal([]byte(candidate.Warp2.WireguardConfigStr), &candidate.Warp2.WireguardConfig)
 		if err != nil {
 			return nil, err
 		}
 	}
+	if err := config.ValidateHiddifyRouteRules(candidate); err != nil {
+		return nil, err
+	}
+	if insert {
+		settings := db.GetTable[hcommon.AppSettings]()
+		if err := settings.UpdateInsert(&hcommon.AppSettings{
+			Id:    "HiddifySettingsJson",
+			Value: in.HiddifySettingsJson,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	replaceHiddifyOptions(candidate)
 	return &CoreInfoResponse{}, nil
+}
+
+func replaceHiddifyOptions(options *config.HiddifyOptions) {
+	static.HiddifyOptions = options
+	switch options.LogLevel {
+	case "debug":
+		static.logLevel = LogLevel_DEBUG
+	case "info":
+		static.logLevel = LogLevel_INFO
+	case "warn":
+		static.logLevel = LogLevel_WARNING
+	case "error":
+		static.logLevel = LogLevel_ERROR
+	case "fatal":
+		static.logLevel = LogLevel_FATAL
+	case "trace":
+		static.logLevel = LogLevel_TRACE
+	default:
+		static.logLevel = LogLevel_INFO
+	}
+	static.debug = static.debug || static.logLevel <= LogLevel_DEBUG
 }
 
 func (s *CoreService) GenerateConfig(ctx context.Context, in *GenerateConfigRequest) (*GenerateConfigResponse, error) {
