@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	reflect "reflect"
 	"strconv"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/sagernet/sing-box/option"
 	dns "github.com/sagernet/sing-dns"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 type HiddifyOptions struct {
@@ -34,6 +37,245 @@ type HiddifyOptions struct {
 	InboundOptions
 	URLTestOptions
 	RouteOptions
+}
+
+type hiddifyOptionsAlias HiddifyOptions
+
+var canonicalRouteRuleFields = map[string]struct{}{
+	"list_order":        {},
+	"enabled":           {},
+	"name":              {},
+	"outbound":          {},
+	"rule_set":          {},
+	"package_name":      {},
+	"process_name":      {},
+	"process_path":      {},
+	"network":           {},
+	"port_range":        {},
+	"source_port_range": {},
+	"protocol":          {},
+	"ip_cidr":           {},
+	"source_ip_cidr":    {},
+	"domain":            {},
+	"domain_suffix":     {},
+	"domain_keyword":    {},
+	"domain_regex":      {},
+}
+
+var canonicalRouteRuleRepeatedStringFields = []string{
+	"rule_set",
+	"package_name",
+	"process_name",
+	"process_path",
+	"port_range",
+	"source_port_range",
+	"ip_cidr",
+	"source_ip_cidr",
+	"domain",
+	"domain_suffix",
+	"domain_keyword",
+	"domain_regex",
+}
+
+// UnmarshalJSON keeps the generated-Go top-level rules shape for existing
+// callers and separately decodes the canonical RouteRule ProtoJSON emitted by
+// hiddify-app. The two representations are intentionally mutually exclusive.
+func (o *HiddifyOptions) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode hiddify options: %w", err)
+	}
+	if fields == nil {
+		return fmt.Errorf("decode hiddify options: expected an object")
+	}
+
+	routeRuleJSON, hasRouteRule := fields["route-rule"]
+	hasGeneratedRules := false
+	for field := range fields {
+		if strings.EqualFold(field, "rules") {
+			hasGeneratedRules = true
+			break
+		}
+	}
+	if hasRouteRule && hasGeneratedRules {
+		return fmt.Errorf("decode hiddify options: route-rule conflicts with rules")
+	}
+
+	decoded := hiddifyOptionsAlias(*o)
+	if !hasRouteRule {
+		if err := json.Unmarshal(data, &decoded); err != nil {
+			return fmt.Errorf("decode hiddify options: %w", err)
+		}
+		*o = HiddifyOptions(decoded)
+		return nil
+	}
+
+	delete(fields, "route-rule")
+	settingsJSON, err := json.Marshal(fields)
+	if err != nil {
+		return fmt.Errorf("decode hiddify options: %w", err)
+	}
+	if err := json.Unmarshal(settingsJSON, &decoded); err != nil {
+		return fmt.Errorf("decode hiddify options: %w", err)
+	}
+	rules, err := decodeCanonicalRouteRule(routeRuleJSON)
+	if err != nil {
+		return err
+	}
+	decoded.Rules = rules
+	*o = HiddifyOptions(decoded)
+	return nil
+}
+
+func decodeCanonicalRouteRule(data json.RawMessage) ([]Rule, error) {
+	if len(data) == 0 || bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil, fmt.Errorf("decode route-rule: expected an object")
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
+		return nil, fmt.Errorf("decode route-rule: expected an object")
+	}
+	for field := range fields {
+		if field != "rules" {
+			return nil, fmt.Errorf("decode route-rule: unknown field %q", field)
+		}
+	}
+
+	rulesJSON, hasRules := fields["rules"]
+	if !hasRules {
+		return []Rule{}, nil
+	}
+	if bytes.Equal(bytes.TrimSpace(rulesJSON), []byte("null")) {
+		return nil, fmt.Errorf("decode route-rule.rules: expected an array")
+	}
+	var encodedRules []json.RawMessage
+	if err := json.Unmarshal(rulesJSON, &encodedRules); err != nil {
+		return nil, fmt.Errorf("decode route-rule.rules: expected an array: %w", err)
+	}
+	contexts := make([]string, len(encodedRules))
+	for index, encodedRule := range encodedRules {
+		context, err := validateCanonicalRouteRuleJSON(index, encodedRule)
+		if err != nil {
+			return nil, err
+		}
+		contexts[index] = context
+	}
+
+	rules := make([]Rule, len(encodedRules))
+	for index, encodedRule := range encodedRules {
+		if err := (protojson.UnmarshalOptions{DiscardUnknown: false}).Unmarshal(encodedRule, &rules[index]); err != nil {
+			return nil, fmt.Errorf("decode %s: %w", contexts[index], err)
+		}
+	}
+	return rules, nil
+}
+
+func validateCanonicalRouteRuleJSON(index int, data json.RawMessage) (string, error) {
+	baseContext := fmt.Sprintf("route-rule.rules[%d]", index)
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return baseContext, fmt.Errorf("decode %s: expected an object", baseContext)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
+		return baseContext, fmt.Errorf("decode %s: expected an object", baseContext)
+	}
+	context := canonicalRouteRuleContext(index, fields)
+	for field, value := range fields {
+		if _, allowed := canonicalRouteRuleFields[field]; !allowed {
+			return context, fmt.Errorf("decode %s: unknown or non-canonical field %q", context, field)
+		}
+		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return context, fmt.Errorf("decode %s: field %q must not be null", context, field)
+		}
+	}
+	if err := validateCanonicalEnumField(fields, "outbound", Outbound_value); err != nil {
+		return context, fmt.Errorf("decode %s: %w", context, err)
+	}
+	if err := validateCanonicalEnumField(fields, "network", Network_value); err != nil {
+		return context, fmt.Errorf("decode %s: %w", context, err)
+	}
+	if err := validateCanonicalRepeatedStringFields(fields); err != nil {
+		return context, fmt.Errorf("decode %s: %w", context, err)
+	}
+	if err := validateCanonicalProtocolField(fields); err != nil {
+		return context, fmt.Errorf("decode %s: %w", context, err)
+	}
+	return context, nil
+}
+
+func canonicalRouteRuleContext(index int, fields map[string]json.RawMessage) string {
+	context := fmt.Sprintf("route-rule.rules[%d]", index)
+	rawName, exists := fields["name"]
+	if !exists {
+		return context
+	}
+	var name string
+	if err := json.Unmarshal(rawName, &name); err == nil && name != "" {
+		return fmt.Sprintf("%s (%q)", context, name)
+	}
+	return context
+}
+
+func validateCanonicalEnumField(fields map[string]json.RawMessage, field string, values map[string]int32) error {
+	raw, exists := fields[field]
+	if !exists {
+		return nil
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return fmt.Errorf("%s must be an enum string", field)
+	}
+	if _, known := values[value]; !known {
+		return fmt.Errorf("%s has unknown enum value %q", field, value)
+	}
+	return nil
+}
+
+func validateCanonicalRepeatedStringFields(fields map[string]json.RawMessage) error {
+	for _, field := range canonicalRouteRuleRepeatedStringFields {
+		if _, _, err := decodeCanonicalStringListField(fields, field); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func decodeCanonicalStringListField(fields map[string]json.RawMessage, field string) ([]string, bool, error) {
+	raw, exists := fields[field]
+	if !exists {
+		return nil, false, nil
+	}
+	var encodedValues []json.RawMessage
+	if err := json.Unmarshal(raw, &encodedValues); err != nil || encodedValues == nil {
+		return nil, true, fmt.Errorf("%s must be an array of strings", field)
+	}
+	values := make([]string, len(encodedValues))
+	for index, rawValue := range encodedValues {
+		if bytes.Equal(bytes.TrimSpace(rawValue), []byte("null")) {
+			return nil, true, fmt.Errorf("%s[%d] must be a non-null string", field, index)
+		}
+		if err := json.Unmarshal(rawValue, &values[index]); err != nil {
+			return nil, true, fmt.Errorf("%s[%d] must be a string", field, index)
+		}
+	}
+	return values, true, nil
+}
+
+func validateCanonicalProtocolField(fields map[string]json.RawMessage) error {
+	values, exists, err := decodeCanonicalStringListField(fields, "protocol")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	for index, value := range values {
+		if _, known := Protocol_value[value]; !known {
+			return fmt.Errorf("protocol[%d] has unknown enum value %q", index, value)
+		}
+	}
+	return nil
 }
 
 type DNSOptions struct {
